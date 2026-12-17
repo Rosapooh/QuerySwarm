@@ -126,8 +126,21 @@ streams the engine's structured events as Server-Sent Events. Each run keeps an 
 event log, so a client that reconnects resumes from `Last-Event-ID` without missing or
 duplicating anything. Model output is rendered by a small Markdown renderer that escapes all
 HTML first, so an answer can't inject script into the page. The server binds to localhost, caps
-concurrent runs and limits query length. It has no authentication, so don't expose live mode
-publicly.
+concurrent runs and limits query length.
+
+### Public deployment
+
+Live mode on a public address needs two environment variables; without an access code the
+server refuses to start:
+
+| Variable | Effect |
+|---|---|
+| `QUERYSWARM_ACCESS_CODE` | Visitors must enter this code to start a run (the page shows a field for it). |
+| `QUERYSWARM_DAILY_BUDGET_USD` | New runs are refused once today's estimated token spend (UTC) reaches this amount. |
+
+The budget is kept in memory, so it resets if the server restarts; set a spend limit in the
+Claude Console as well. `render.yaml` deploys to Render this way: set `ANTHROPIC_API_KEY` and
+`QUERYSWARM_ACCESS_CODE` in the service's Environment tab.
 
 ## Evaluation: does multi-agent actually beat one agent?
 

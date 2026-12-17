@@ -1,13 +1,20 @@
 # Render Blueprint: New -> Blueprint -> pick this repo -> Apply.
-# Runs the web UI in demo mode (simulated agents): no API key, no cost.
-# The server refuses to bind publicly in live mode because it has no authentication.
+# Live mode: real Claude API calls, protected by an access code and a daily spending cap.
+# Set ANTHROPIC_API_KEY and QUERYSWARM_ACCESS_CODE in the dashboard (Environment tab); they are never committed.
+# The server refuses to start in live mode on a public address without an access code.
 services:
   - type: web
     name: queryswarm
     runtime: python
     plan: free
     buildCommand: pip install ".[web]"
-    startCommand: queryswarm-web --demo --host 0.0.0.0 --port $PORT
+    startCommand: queryswarm-web --host 0.0.0.0 --port $PORT
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.8"
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: QUERYSWARM_ACCESS_CODE
+        sync: false
+      - key: QUERYSWARM_DAILY_BUDGET_USD
+        value: "2"

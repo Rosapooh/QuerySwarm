@@ -43,6 +43,10 @@
   button.run { min-width: 128px; border: 0; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer;
                color: #2a1612; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
   button.run:disabled { opacity: 0.5; cursor: not-allowed; }
+  .access { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .access[hidden] { display: none; }
+  .access input { width: 220px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+                  border-radius: 8px; padding: 7px 10px; font: inherit; }
   .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .chip { font-size: 13px; padding: 5px 12px; border-radius: 999px; background: var(--panel-2);
           border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
@@ -130,6 +134,10 @@
     <div class="query-row">
       <textarea id="query" placeholder="e.g. Compare PostgreSQL and MongoDB for a 10M-user chat app, estimate monthly storage, and sketch the schema."></textarea>
       <button id="run" class="run">Run swarm</button>
+    </div>
+    <div class="access" id="access-row" hidden>
+      <label for="access-code">Access code</label>
+      <input id="access-code" type="password" autocomplete="current-password" placeholder="Needed to run live">
     </div>
     <div class="examples" id="examples"></div>
     <div class="hint">Ctrl + Enter to run</div>
@@ -428,8 +436,10 @@ async function run() {
   showRoster(); drawGraph();
   let res;
   try {
-    res = await fetch("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" },
-                                     body: JSON.stringify({ query }) });
+    const headers = { "Content-Type": "application/json" };
+    const code = $("access-code").value.trim();
+    if (code) { headers["X-Access-Code"] = code; localStorage.setItem("qs-access-code", code); }
+    res = await fetch("/api/runs", { method: "POST", headers, body: JSON.stringify({ query }) });
   } catch (e) { return handle({ type: "error", data: { message: "Server unreachable." } }); }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -456,6 +466,10 @@ fetch("/api/config").then(r => r.json()).then(c => {
   config = c;
   $("mode").textContent = c.demo ? "DEMO · simulated agents" : `LIVE · ${c.model}`;
   $("mode").className = "badge " + (c.demo ? "demo" : "live");
+  if (c.access_code_required) {
+    $("access-row").hidden = false;
+    $("access-code").value = localStorage.getItem("qs-access-code") || "";
+  }
   showRoster();
 }).catch(() => { $("mode").textContent = "server offline"; });
 </script>

@@ -7,6 +7,7 @@ Clients stream the log over SSE. Because the log is kept, a client that reconnec
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import time
 import uuid
 from collections import OrderedDict
@@ -24,6 +25,36 @@ class TooManyRunsError(RuntimeError):
     pass
 
 
+class BudgetExceededError(RuntimeError):
+    pass
+
+
+class DailyBudget:
+    """Estimated token spend per UTC day. Kept in memory, so it resets when the process restarts."""
+
+    def __init__(self, limit_usd: float | None, today: Callable[[], dt.date] | None = None):
+        self.limit_usd = limit_usd
+        self._today = today or (lambda: dt.datetime.now(dt.timezone.utc).date())
+        self._day = self._today()
+        self._spent = 0.0
+
+    def _roll(self) -> None:
+        if (day := self._today()) != self._day:
+            self._day, self._spent = day, 0.0
+
+    @property
+    def spent_usd(self) -> float:
+        self._roll()
+        return self._spent
+
+    def add(self, usd: float) -> None:
+        self._roll()
+        self._spent += usd
+
+    def exhausted(self, pending_usd: float = 0.0) -> bool:
+        return self.limit_usd is not None and self.spent_usd + pending_usd >= self.limit_usd
+
+
 @dataclass
 class Run:
     id: str
@@ -31,6 +62,7 @@ class Run:
     events: list[dict[str, Any]] = field(default_factory=list)
     finished: bool = False
     task: asyncio.Task[None] | None = None
+    llm: LLM | None = None
     _changed: asyncio.Event = field(default_factory=asyncio.Event)
 
     def publish(self, event: str, data: dict[str, Any]) -> None:
@@ -67,10 +99,17 @@ def _friendly_error(exc: BaseException) -> str:
 
 
 class RunManager:
-    def __init__(self, make_llm: Callable[[], LLM], max_active: int = 2, keep: int = 50):
+    def __init__(
+        self,
+        make_llm: Callable[[], LLM],
+        max_active: int = 2,
+        keep: int = 50,
+        budget: DailyBudget | None = None,
+    ):
         self.make_llm = make_llm
         self.max_active = max_active
         self.keep = keep
+        self.budget = budget or DailyBudget(None)
         self.runs: OrderedDict[str, Run] = OrderedDict()
 
     @property
@@ -83,16 +122,22 @@ class RunManager:
     def start(self, query: str) -> Run:
         if self.active >= self.max_active:
             raise TooManyRunsError(f"at most {self.max_active} runs at a time")
+        if self.budget.exhausted(self._active_cost()):
+            raise BudgetExceededError("Today's spending limit has been reached. Try again tomorrow (UTC).")
         run = Run(id=uuid.uuid4().hex[:12], query=query)
         self.runs[run.id] = run
         self._evict()
         run.task = asyncio.create_task(self._execute(run))
         return run
 
+    def _active_cost(self) -> float:
+        return sum(r.llm.usage.estimated_cost_usd for r in self.runs.values() if r.llm and not r.finished)
+
     async def _execute(self, run: Run) -> None:
         start = time.perf_counter()
         try:
-            engine = SwarmEngine(llm=self.make_llm(), on_event=run.publish)
+            run.llm = self.make_llm()
+            engine = SwarmEngine(llm=run.llm, on_event=run.publish)
             result = await engine.run(run.query)
             usage = result.usage
             run.publish(
@@ -118,6 +163,8 @@ class RunManager:
                 "error", {"message": _friendly_error(exc), "seconds": round(time.perf_counter() - start, 1)}
             )
         finally:
+            if run.llm is not None:
+                self.budget.add(run.llm.usage.estimated_cost_usd)
             run.finish()
 
     def _evict(self) -> None:
