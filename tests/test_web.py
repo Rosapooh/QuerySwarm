@@ -71,3 +71,35 @@ def test_limits_concurrent_runs():
     with TestClient(create_app(demo=True, demo_speed=1.0, max_active=1)) as client:
         assert client.post("/api/runs", json={"query": "first query"}).status_code == 201
         assert client.post("/api/runs", json={"query": "second query"}).status_code == 429
+
+
+def test_access_code_is_required_when_configured():
+    with TestClient(create_app(demo=True, demo_speed=0, access_code="s3cret")) as client:
+        assert client.get("/api/config").json()["access_code_required"] is True
+        body = {"query": "Design a chat backend"}
+        assert client.post("/api/runs", json=body).status_code == 401
+        assert client.post("/api/runs", json=body, headers={"X-Access-Code": "wrong"}).status_code == 401
+        resp = client.post("/api/runs", json=body, headers={"X-Access-Code": "s3cret"})
+        assert resp.status_code == 201
+        read_events(client, resp.json()["run_id"])
+
+
+def test_daily_budget_blocks_new_runs_once_spent():
+    with TestClient(create_app(demo=True, demo_speed=0, daily_budget_usd=1e-9)) as client:
+        run_id = client.post("/api/runs", json={"query": "first query"}).json()["run_id"]
+        assert read_events(client, run_id)[-1]["type"] == "done"
+        resp = client.post("/api/runs", json={"query": "second query"})
+        assert resp.status_code == 429 and "spending limit" in resp.json()["detail"]
+
+
+def test_daily_budget_resets_on_a_new_day():
+    import datetime as dt
+
+    from queryswarm.web.runs import DailyBudget
+
+    day = [dt.date(2026, 1, 1)]
+    budget = DailyBudget(1.0, today=lambda: day[0])
+    budget.add(1.5)
+    assert budget.exhausted()
+    day[0] = dt.date(2026, 1, 2)
+    assert not budget.exhausted() and budget.spent_usd == 0
