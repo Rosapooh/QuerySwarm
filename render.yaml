@@ -1,0 +1,13 @@
+# Render Blueprint: New -> Blueprint -> pick this repo -> Apply.
+# Runs the web UI in demo mode (simulated agents): no API key, no cost.
+# The server refuses to bind publicly in live mode because it has no authentication.
+services:
+  - type: web
+    name: queryswarm
+    runtime: python
+    plan: free
+    buildCommand: pip install ".[web]"
+    startCommand: queryswarm-web --demo --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"

@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuerySwarm</title>
+<style>
+  :root {
+    /* dark espresso surfaces */
+    --bg: #1a1210; --panel: #241a17; --panel-2: #2e221e; --border: #45332d;
+    /* pastel text on brown */
+    --text: #fbe4ec; --muted: #d9bfb2; --pink: #f7b8cc; --peach: #f8cfb4; --lavender: #dcc8f2; --mint: #b5e3c4;
+    /* pink accent, as before */
+    --accent: #f29bb5; --accent-2: #e8b796; --accent-ink: var(--pink);
+    /* pastel statuses */
+    --pending: #6b564e; --running: #f29bb5; --done: #b5e3c4; --failed: #f7a8a8; --skipped: #f6dca0;
+    --done-ink: #b5e3c4; --failed-ink: #f7a8a8; --skipped-ink: #f6dca0; --running-ink: var(--pink);
+    --radius: 12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 28px;
+           border-bottom: 1px solid var(--border); background: #160f0d; position: sticky; top: 0; z-index: 5; }
+  .logo { font-weight: 700; font-size: 18px; letter-spacing: -0.02em; }
+  .logo span { background: linear-gradient(90deg, var(--accent), var(--accent-2));
+               -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .badge { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
+           color: var(--muted); }
+  .badge.demo { color: var(--pink); border-color: #7a3f52; background: #3a1f28; }
+  .badge.live { color: var(--mint); border-color: #3f5a37; background: #1f2a1b; }
+  .stats { margin-left: auto; display: flex; gap: 22px; font-size: 13px; color: var(--muted); }
+  .stats b { color: var(--peach); font-family: var(--mono); font-weight: 600; }
+  main { max-width: 1320px; margin: 0 auto; padding: 24px 28px 60px; display: grid; gap: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; }
+  .card h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; text-transform: uppercase;
+             letter-spacing: 0.06em; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+  .query-row { display: flex; gap: 12px; align-items: stretch; }
+  textarea { flex: 1; resize: vertical; min-height: 64px; max-height: 240px; background: var(--panel-2);
+             color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+             font: inherit; outline: none; }
+  textarea:focus { border-color: var(--accent); }
+  button.run { min-width: 128px; border: 0; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer;
+               color: #2a1612; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  button.run:disabled { opacity: 0.5; cursor: not-allowed; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip { font-size: 13px; padding: 5px 12px; border-radius: 999px; background: var(--panel-2);
+          border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+  .chip:hover { color: var(--text); border-color: var(--accent); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 20px; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } .stats { display: none; } }
+  #graph { width: 100%; min-height: 300px; display: block; }
+  .reasoning { font-size: 14px; color: var(--muted); margin: 6px 0 0; min-height: 1.5em; }
+  .empty { color: var(--muted); font-size: 14px; text-align: center; padding: 70px 0; }
+  /* graph */
+  .node rect { fill: var(--panel-2); stroke: var(--pending); stroke-width: 2; rx: 10; transition: stroke .3s, fill .3s; }
+  .node { cursor: pointer; }
+  .node:hover rect { fill: #3a2a25; }
+  .node.selected rect { stroke-width: 2.5; }
+  .node text { fill: var(--text); font-size: 13px; }
+  .node .sub { fill: var(--muted); font-size: 11.5px; }
+  .node .dot { fill: var(--pending); }
+  .node.running rect { stroke: var(--running); animation: pulse 1.4s ease-in-out infinite; }
+  .node.running .dot { fill: var(--running); }
+  .node.done rect { stroke: var(--done); } .node.done .dot { fill: var(--done); }
+  .node.failed rect { stroke: var(--failed); } .node.failed .dot { fill: var(--failed); }
+  .node.skipped rect { stroke: var(--skipped); stroke-dasharray: 5 4; } .node.skipped .dot { fill: var(--skipped); }
+  .node.system rect { fill: #201714; }
+  @keyframes pulse { 0%,100% { stroke-opacity: 1; } 50% { stroke-opacity: .35; } }
+  .edge { fill: none; stroke: var(--border); stroke-width: 1.6; transition: stroke .3s; }
+  .edge.active { stroke: var(--running); stroke-dasharray: 6 6; animation: flow .8s linear infinite; }
+  .edge.done { stroke: #7fa58e; }
+  @keyframes flow { to { stroke-dashoffset: -12; } }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  /* side panel */
+  .agent { padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .agent:last-child { border-bottom: 0; }
+  .agent b { font-family: var(--mono); color: var(--accent-ink); }
+  .agent p { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); }
+  .tools { font-size: 12px; font-family: var(--mono); color: var(--lavender); margin-top: 4px; }
+  .detail-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); }
+  .pill.done { color: var(--done-ink); background: #1f2a22; } .pill.failed { color: var(--failed-ink); background: #3a1d1d; }
+  .pill.skipped { color: var(--skipped-ink); background: #3a311c; } .pill.running { color: var(--running-ink); background: #3a1f28; }
+  .instruction { font-size: 14px; background: var(--panel-2); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  .link { background: none; border: 0; color: var(--accent-ink); cursor: pointer; font: inherit; font-size: 13px; padding: 0; margin-left: auto; }
+  #feed { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 220px; overflow-y: auto; }
+  #feed li { padding: 4px 0; color: var(--muted); display: flex; gap: 10px; }
+  #feed time { font-family: var(--mono); color: #a58d84; flex-shrink: 0; }
+  /* markdown */
+  .md { font-size: 15px; overflow-wrap: anywhere; }
+  .md h1, .md h2, .md h3, .md h4 { margin: 1.1em 0 .4em; line-height: 1.3; text-transform: none; letter-spacing: 0;
+                                   color: var(--text); font-size: revert; display: block; }
+  .md h1 { font-size: 1.45em; } .md h2 { font-size: 1.25em; } .md h3 { font-size: 1.08em; }
+  .md p { margin: .55em 0; } .md ul, .md ol { padding-left: 1.4em; margin: .5em 0; }
+  .md code { color: var(--lavender); font-family: var(--mono); font-size: .88em; background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
+  .md pre { background: #140e0c; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  .md pre code { background: none; padding: 0; }
+  .md table { border-collapse: collapse; margin: .8em 0; font-size: 14px; display: block; overflow-x: auto; }
+  .md th, .md td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+  .md th { background: var(--panel-2); color: var(--pink); }
+  .md a { color: var(--accent-ink); }
+  .md em { color: var(--muted); }
+  .md h1, .md h2 { color: var(--pink); } .md h3, .md h4 { color: var(--peach); }
+  .md strong { color: var(--peach); }
+  .card h2 { color: var(--pink); }
+  .cursor::after { content: "▍"; color: var(--accent-ink); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .error { color: var(--failed-ink); background: #3a1717; border: 1px solid var(--failed); border-radius: 8px; padding: 10px 14px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Query<span>Swarm</span></div>
+  <span id="mode" class="badge">connecting...</span>
+  <div class="stats" aria-label="Run statistics">
+    <div>Time <b id="s-time">0.0s</b></div>
+    <div>API calls <b id="s-calls">0</b></div>
+    <div>Tokens <b id="s-tokens">0</b></div>
+    <div>Cost <b id="s-cost">$0.000</b></div>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2><label for="query">Ask the swarm</label></h2>
+    <div class="query-row">
+      <textarea id="query" placeholder="e.g. Compare PostgreSQL and MongoDB for a 10M-user chat app, estimate monthly storage, and sketch the schema."></textarea>
+      <button id="run" class="run">Run swarm</button>
+    </div>
+    <div class="examples" id="examples"></div>
+    <div class="hint">Ctrl + Enter to run</div>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Task graph</h2>
+      <div id="graph-wrap"><div class="empty">The coordinator's plan will appear here as a live task graph.</div></div>
+      <p class="reasoning" id="reasoning"></p>
+      <div class="legend">
+        <span><i style="background:var(--pending)"></i>pending</span>
+        <span><i style="background:var(--running)"></i>running</span>
+        <span><i style="background:var(--done)"></i>done</span>
+        <span><i style="background:var(--failed)"></i>failed</span>
+        <span><i style="background:var(--skipped)"></i>skipped</span>
+      </div>
+    </section>
+
+    <section class="card" id="side">
+      <h2 id="side-title">Agent roster</h2>
+      <div id="side-body"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Final answer</h2>
+    <div id="answer" class="md"><div class="empty">The synthesizer's answer will stream in here.</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Activity</h2>
+    <ul id="feed"></ul>
+  </section>
+  <div id="live" class="sr-only" aria-live="polite"></div>
+</main>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------- safe markdown
+// Escape everything first, then add a small, fixed set of formatting. Model output can never
+// inject HTML or script; links are only created for http(s) URLs.
+function esc(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function inline(s) {
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*\w])[*_]([^*_\n]+)[*_](?=[^*\w]|$)/g, "$1<em>$2</em>");
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+}
+function renderMarkdown(src) {
+  const lines = esc(src).split("\n");
+  const out = [];
+  let i = 0;
+  const isTableSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out.push(`<pre><code>${buf.join("\n")}</code></pre>`); continue;
+    }
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
+    if (/^\s*\|/.test(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const head = cells(line); i += 2; const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(cells(lines[i++]));
+      out.push("<table><thead><tr>" + head.map(c => `<th>${c}</th>`).join("") + "</tr></thead><tbody>" +
+               rows.map(r => "<tr>" + r.map(c => `<td>${c}</td>`).join("") + "</tr>").join("") + "</tbody></table>");
+      continue;
+    }
+    if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
+      const ordered = /^\s*\d+\./.test(line); const items = [];
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) {
+        items.push(inline(lines[i].replace(/^\s*([-*]|\d+\.)\s+/, ""))); i++;
+      }
+      const tag = ordered ? "ol" : "ul";
+      out.push(`<${tag}>${items.map(x => `<li>${x}</li>`).join("")}</${tag}>`); continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(```|#{1,4}\s|\s*\||\s*([-*]|\d+\.)\s)/.test(lines[i])) para.push(lines[i++]);
+    if (para.length) out.push(`<p>${inline(para.join("<br>"))}</p>`); else i++;
+  }
+  return out.join("\n");
+}
+
+// ---------------------------------------------------------------- state
+const $ = id => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+let state, source, timer, config = { agents: [] };
+const EXAMPLES = [
+  "Compare PostgreSQL and MongoDB for a 10M-user chat app, estimate monthly storage at 50 messages/user/day of 1 KB, and sketch the schema.",
+  "Design a rate limiter for a public API, compare token bucket vs sliding window, and give Python code.",
+  "Should a 5-person startup use Kubernetes or serverless? Estimate monthly cost for 2M requests/day.",
+];
+
+function resetState(query) {
+  state = { query, tasks: [], status: {}, outputs: {}, answer: "", selected: null, start: performance.now(),
+            coordinator: "running", synth: "pending", finished: false };
+}
+
+// ---------------------------------------------------------------- graph
+function layout(tasks) {
+  const depth = {};
+  const d = t => depth[t.id] ??= t.depends_on.length ? 1 + Math.max(...t.depends_on.map(id => d(tasks.find(x => x.id === id)))) : 0;
+  tasks.forEach(d);
+  const cols = {};
+  tasks.forEach(t => (cols[depth[t.id]] ??= []).push(t));
+  return { depth, cols, levels: Object.keys(cols).length };
+}
+
+function drawGraph() {
+  const wrap = $("graph-wrap");
+  if (!state || !state.tasks.length) {
+    wrap.innerHTML = state ? '<div class="empty">Coordinator is planning the task graph...</div>'
+                           : '<div class="empty">The coordinator\'s plan will appear here as a live task graph.</div>';
+    return;
+  }
+  const NW = 200, NH = 62, GX = 70, GY = 22, SYS = 130;
+  const { cols, levels } = layout(state.tasks);
+  const maxRows = Math.max(...Object.values(cols).map(c => c.length));
+  const W = SYS + GX + levels * (NW + GX) + SYS, H = Math.max(maxRows * (NH + GY) + GY, 200);
+  const pos = {};
+  Object.entries(cols).forEach(([lvl, list]) => {
+    const total = list.length * NH + (list.length - 1) * GY, top = (H - total) / 2;
+    list.forEach((t, r) => pos[t.id] = { x: SYS + GX + lvl * (NW + GX), y: top + r * (NH + GY) });
+  });
+  pos.__coord = { x: 0, y: H / 2 - NH / 2, w: SYS };
+  pos.__synth = { x: W - SYS, y: H / 2 - NH / 2, w: SYS };
+
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("id", "graph");
+  svg.setAttribute("viewBox", `-4 -4 ${W + 8} ${H + 8}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Task dependency graph");
+
+  const status = id => id === "__coord" ? state.coordinator : id === "__synth" ? state.synth : (state.status[id] || "pending");
+  const edge = (from, to) => {
+    const a = pos[from], b = pos[to];
+    const x1 = a.x + (a.w || NW), y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, mx = (x1 + x2) / 2;
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
+    const st = status(to);
+    p.setAttribute("class", "edge" + (st === "running" ? " active" : status(from) === "done" && st !== "pending" ? " done" : ""));
+    svg.appendChild(p);
+  };
+  const hasChild = new Set(state.tasks.flatMap(t => t.depends_on));
+  state.tasks.forEach(t => {
+    if (!t.depends_on.length) edge("__coord", t.id);
+    t.depends_on.forEach(dep => edge(dep, t.id));
+    if (!hasChild.has(t.id)) edge(t.id, "__synth");
+  });
+
+  const node = (id, title, sub, system) => {
+    const p = pos[id], w = p.w || NW;
+    const g = document.createElementNS(SVG, "g");
+    g.setAttribute("class", `node ${status(id)}${system ? " system" : ""}${state.selected === id ? " selected" : ""}`);
+    g.setAttribute("transform", `translate(${p.x},${p.y})`);
+    g.setAttribute("tabindex", "0");
+    g.setAttribute("role", "button");
+    g.setAttribute("aria-label", `${title}: ${status(id)}`);
+    const r = document.createElementNS(SVG, "rect");
+    r.setAttribute("width", w); r.setAttribute("height", NH);
+    const dot = document.createElementNS(SVG, "circle");
+    dot.setAttribute("class", "dot"); dot.setAttribute("cx", 16); dot.setAttribute("cy", 22); dot.setAttribute("r", 5);
+    const t1 = document.createElementNS(SVG, "text");
+    t1.setAttribute("x", 28); t1.setAttribute("y", 26); t1.setAttribute("font-weight", 600); t1.textContent = title;
+    const t2 = document.createElementNS(SVG, "text");
+    t2.setAttribute("class", "sub"); t2.setAttribute("x", 14); t2.setAttribute("y", 47);
+    const max = system ? 18 : 30;
+    t2.textContent = sub.length > max ? sub.slice(0, max - 1) + "…" : sub;
+    const tip = document.createElementNS(SVG, "title"); tip.textContent = sub;
+    g.append(r, dot, t1, t2, tip);
+    if (!system) {
+      g.addEventListener("click", () => select(id));
+      g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(id); } });
+    }
+    svg.appendChild(g);
+  };
+  node("__coord", "Coordinator", "plans the DAG", true);
+  node("__synth", "Synthesizer", "final answer", true);
+  state.tasks.forEach(t => node(t.id, `${t.id} · ${t.agent}`, t.instruction, false));
+  wrap.replaceChildren(svg);
+}
+
+// ---------------------------------------------------------------- side panel
+function showRoster() {
+  $("side-title").textContent = "Agent roster";
+  $("side-body").innerHTML = config.agents.map(a =>
+    `<div class="agent"><b>${esc(a.name)}</b><p>${esc(a.role)}</p>` +
+    (a.tools.length ? `<div class="tools">tools: ${a.tools.map(esc).join(", ")}</div>` : "") + "</div>").join("");
+}
+function select(id) {
+  state.selected = id; drawGraph(); showDetail();
+}
+function showDetail() {
+  const t = state && state.tasks.find(x => x.id === state.selected);
+  if (!t) return showRoster();
+  const st = state.status[t.id] || "pending", out = state.outputs[t.id];
+  $("side-title").innerHTML = `Task ${esc(t.id)} <button class="link" id="back">← roster</button>`;
+  $("back").onclick = () => { state.selected = null; drawGraph(); showRoster(); };
+  let body = `<div class="detail-meta"><span class="pill">${esc(t.agent)}</span><span class="pill ${st}">${st}</span>` +
+    (t.depends_on.length ? `<span class="pill">needs ${t.depends_on.map(esc).join(", ")}</span>` : "") +
+    (out && out.tool_calls ? `<span class="pill">${out.tool_calls} tool call(s)</span>` : "") +
+    `</div><div class="instruction">${esc(t.instruction)}</div>`;
+  if (out && out.status === "done") body += `<div class="md">${renderMarkdown(out.output)}</div>`;
+  else if (out && out.error) body += `<div class="error">${esc(out.error)}</div>`;
+  else body += `<div class="empty" style="padding:30px 0">${st === "running" ? "Agent is working..." : "Waiting to start."}</div>`;
+  $("side-body").innerHTML = body;
+}
+
+// ---------------------------------------------------------------- feed + stats
+function log(msg) {
+  const li = document.createElement("li");
+  const s = state ? ((performance.now() - state.start) / 1000).toFixed(1) : "0.0";
+  li.innerHTML = `<time>${s}s</time><span></span>`;
+  li.lastChild.textContent = msg;
+  $("feed").appendChild(li);
+  $("feed").scrollTop = $("feed").scrollHeight;
+  $("live").textContent = msg;
+}
+function setUsage(u) {
+  if (!u) return;
+  $("s-calls").textContent = u.calls;
+  $("s-tokens").textContent = (u.input_tokens + u.output_tokens).toLocaleString();
+  $("s-cost").textContent = "$" + u.cost_usd.toFixed(3);
+}
+let pendingRender = false;
+function renderAnswer() {
+  if (pendingRender) return;
+  pendingRender = true;
+  requestAnimationFrame(() => {
+    pendingRender = false;
+    $("answer").innerHTML = renderMarkdown(state.answer);
+    $("answer").classList.toggle("cursor", !state.finished);
+  });
+}
+
+// ---------------------------------------------------------------- events
+function handle(ev) {
+  const d = ev.data;
+  switch (ev.type) {
+    case "plan_started": log("Coordinator is planning..."); break;
+    case "plan_ready":
+      state.tasks = d.tasks; state.coordinator = "done";
+      $("reasoning").textContent = d.reasoning;
+      log(`Plan ready: ${d.tasks.length} tasks`); break;
+    case "task_started":
+      state.status[d.task_id] = "running"; log(`${d.task_id} [${d.agent}] started`); break;
+    case "task_finished":
+      state.status[d.task_id] = d.status; state.outputs[d.task_id] = d; setUsage(d.usage);
+      log(`${d.task_id} ${d.status}` + (d.status === "done" ? ` (${d.tool_calls} tool calls)` : `: ${d.error}`)); break;
+    case "synth_started":
+      state.synth = "running"; $("answer").innerHTML = ""; log("Synthesizer is writing the answer..."); break;
+    case "answer_delta": state.answer += d.text; renderAnswer(); break;
+    case "done":
+      state.synth = "done"; state.answer = d.answer; finish();
+      setUsage(d.usage); $("s-time").textContent = d.seconds.toFixed(1) + "s";
+      log(`Done in ${d.seconds}s: ${d.succeeded}/${d.total} tasks succeeded`); renderAnswer(); break;
+    case "error":
+      if (state.coordinator === "running") state.coordinator = "failed";
+      else if (state.synth === "running") state.synth = "failed";
+      finish();
+      $("answer").innerHTML = `<div class="error">${esc(d.message)}</div>`; log("Error: " + d.message); break;
+  }
+  if (["plan_ready", "task_started", "task_finished", "synth_started", "done", "error"].includes(ev.type)) {
+    drawGraph();
+    if (state.selected) showDetail();
+  }
+}
+
+function finish() {
+  state.finished = true;
+  clearInterval(timer);
+  if (source) source.close();
+  $("run").disabled = false;
+  $("run").textContent = "Run swarm";
+}
+
+async function run() {
+  const query = $("query").value.trim();
+  if (query.length < 3 || (state && !state.finished)) return;
+  $("run").disabled = true; $("run").textContent = "Running...";
+  resetState(query);
+  $("feed").innerHTML = ""; $("reasoning").textContent = "";
+  $("answer").innerHTML = '<div class="empty">Waiting for the agents...</div>';
+  setUsage({ calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0 });
+  showRoster(); drawGraph();
+  let res;
+  try {
+    res = await fetch("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" },
+                                     body: JSON.stringify({ query }) });
+  } catch (e) { return handle({ type: "error", data: { message: "Server unreachable." } }); }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const msg = typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`;
+    return handle({ type: "error", data: { message: msg } });
+  }
+  const { run_id } = await res.json();
+  timer = setInterval(() => { $("s-time").textContent = ((performance.now() - state.start) / 1000).toFixed(1) + "s"; }, 100);
+  source = new EventSource(`/api/runs/${run_id}/events`);
+  source.onmessage = e => handle(JSON.parse(e.data));
+  source.onerror = () => { if (state.finished) source.close(); };  // otherwise EventSource reconnects and replays
+}
+
+// ---------------------------------------------------------------- init
+$("run").addEventListener("click", run);
+$("query").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run(); });
+EXAMPLES.forEach(q => {
+  const b = document.createElement("button");
+  b.className = "chip"; b.textContent = q.length > 60 ? q.slice(0, 58) + "…" : q; b.title = q;
+  b.onclick = () => { $("query").value = q; $("query").focus(); };
+  $("examples").appendChild(b);
+});
+fetch("/api/config").then(r => r.json()).then(c => {
+  config = c;
+  $("mode").textContent = c.demo ? "DEMO · simulated agents" : `LIVE · ${c.model}`;
+  $("mode").className = "badge " + (c.demo ? "demo" : "live");
+  showRoster();
+}).catch(() => { $("mode").textContent = "server offline"; });
+</script>
+</body>
+</html>

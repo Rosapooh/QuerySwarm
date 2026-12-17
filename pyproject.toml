@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "queryswarm"
+version = "0.1.0"
+description = "A multi-agent orchestration engine: a coordinator plans a task DAG, specialist agents execute it in parallel, a synthesizer merges the results."
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=1.1.0",
+    "pydantic>=2.6",
+]
+
+[project.optional-dependencies]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29"]
+
+[project.scripts]
+queryswarm = "queryswarm.cli:main"
+queryswarm-eval = "queryswarm.evals.cli:main"
+queryswarm-web = "queryswarm.web.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+queryswarm = ["web/static/*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
