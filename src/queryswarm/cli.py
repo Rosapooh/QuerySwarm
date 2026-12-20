@@ -11,6 +11,8 @@ from typing import Any
 import anthropic
 
 from .engine import SwarmEngine
+from .gemini import GeminiError
+from .llm import QuotaExhaustedError
 
 
 def _log(stage: str, message: str) -> None:
@@ -49,6 +51,9 @@ def main() -> None:
         sys.exit("Network error: could not reach the Claude API.")
     except anthropic.APIStatusError as exc:
         sys.exit(f"API error {exc.status_code}: {exc.message}")
+
+    except (GeminiError, QuotaExhaustedError) as exc:
+        sys.exit(str(exc))
 
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

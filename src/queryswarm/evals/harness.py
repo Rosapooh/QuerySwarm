@@ -8,9 +8,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from ..llm import LLM
+from ..llm import LLM, QuotaExhaustedError
 from .dataset import EvalItem
-from .judge import Judge
+from .judge import DecisionJudge, Judge, default_judge
 from .systems import System
 
 
@@ -33,6 +33,7 @@ class RunRecord:
     completeness: int = 0
     clarity: int = 0
     verdict: dict[str, Any] | None = None
+    model: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -42,12 +43,18 @@ async def run_eval(
     items: list[EvalItem],
     systems: list[System],
     make_llm: Callable[[], LLM],
-    judge: Judge | None = None,
+    judge: Judge | DecisionJudge | None = None,
     concurrency: int = 2,
     on_progress: Callable[[RunRecord], None] | None = None,
+    skip: set[tuple[str, str]] | None = None,
 ) -> list[RunRecord]:
-    """make_llm must return a FRESH LLM each call, so every run's usage is counted separately."""
-    judge = judge or Judge()
+    """make_llm must return a FRESH LLM each call, so every run's usage is counted separately.
+
+    skip: (item id, system name) pairs that are already done. Raises QuotaExhaustedError when the
+    provider's daily quota runs out; interrupted runs aren't recorded, so they can be resumed.
+    """
+    judge = judge or default_judge()
+    skip = skip or set()
     semaphore = asyncio.Semaphore(concurrency)
 
     async def one(item: EvalItem, system: System) -> RunRecord:
@@ -59,6 +66,7 @@ async def run_eval(
                 answer = await system.answer(item.query, llm)
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
+            _stop_if_out_of_quota(llm)
             record = RunRecord(
                 id=item.id,
                 category=item.category,
@@ -83,10 +91,17 @@ async def run_eval(
                     record.verdict = verdict.model_dump()
                 except Exception as exc:
                     record.error = f"judge failed: {type(exc).__name__}: {exc}"
+                _stop_if_out_of_quota(judge_llm)
                 record.judge_cost_usd = round(judge_llm.usage.estimated_cost_usd, 4)
         if on_progress:
             on_progress(record)
         return record
 
-    jobs = [one(item, system) for item in items for system in systems]
+    jobs = [one(item, system) for item in items for system in systems if (item.id, system.name) not in skip]
     return list(await asyncio.gather(*jobs))
+
+
+def _stop_if_out_of_quota(llm: LLM) -> None:
+    # A swarm can still answer after some tasks failed, so an answer doesn't prove the quota held out.
+    if getattr(llm, "quota_exhausted", False):
+        raise QuotaExhaustedError("daily quota used up")

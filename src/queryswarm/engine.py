@@ -30,6 +30,7 @@ from . import config
 from .agent import AgentRunner, AgentSpec
 from .coordinator import Coordinator
 from .llm import LLM, UsageTracker
+from .providers import llm_factory
 from .roster import default_agents
 from .schemas import TaskPlan, TaskResult, TaskSpec
 from .synthesizer import Synthesizer
@@ -70,7 +71,7 @@ class SwarmEngine:
         max_parallel: int = config.MAX_PARALLEL_AGENTS,
         on_event: EventHandler | None = None,
     ):
-        self.llm = llm or LLM()
+        self.llm = llm or llm_factory()()
         self.agents = {a.name: a for a in (agents or default_agents())}
         self.coordinator = Coordinator(self.llm, list(self.agents.values()))
         self.runner = AgentRunner(self.llm)

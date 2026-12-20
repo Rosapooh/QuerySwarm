@@ -20,6 +20,8 @@ def _stats(records: list[RunRecord]) -> dict[str, Any]:
         "correctness": round(mean(r.correctness for r in ok), 2) if ok else 0.0,
         "seconds": round(mean(r.seconds for r in ok), 1) if ok else 0.0,
         "cost_usd": round(mean(r.cost_usd for r in records), 4) if records else 0.0,
+        "tokens": round(mean(r.input_tokens + r.output_tokens for r in records)) if records else 0,
+        "api_calls": round(mean(r.api_calls for r in records), 1) if records else 0.0,
     }
 
 
@@ -59,13 +61,14 @@ def render_markdown(records: list[RunRecord], title: str = "QuerySwarm evaluatio
         "## Overall",
         "",
         "| System | Overall (1-10) | Key-point coverage | Correctness (1-5) "
-        "| Success | Avg latency | Avg cost |",
-        "|---|---|---|---|---|---|---|",
+        "| Success | Avg latency | Avg cost | Avg tokens | Avg API calls |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for name, st in s["systems"].items():
         lines.append(
             f"| {name} | {st['overall']:.2f} | {st['coverage']:.0%} | {st['correctness']:.2f} | "
-            f"{st['succeeded']}/{st['runs']} | {st['seconds']:.1f}s | ${st['cost_usd']:.3f} |"
+            f"{st['succeeded']}/{st['runs']} | {st['seconds']:.1f}s | ${st['cost_usd']:.3f} | "
+            f"{st['tokens']:,} | {st['api_calls']:.1f} |"
         )
 
     if "head_to_head" in s:
@@ -103,7 +106,7 @@ def render_markdown(records: list[RunRecord], title: str = "QuerySwarm evaluatio
     lines += [
         "",
         f"Judge cost: ${s['judge_cost_usd']:.2f}. Total cost: ${s['total_cost_usd']:.2f} "
-        "(token cost only; web search fees are extra).",
+        "(token cost only; web search fees are extra). Latency includes waiting for API rate limits.",
         "",
     ]
     return "\n".join(lines)

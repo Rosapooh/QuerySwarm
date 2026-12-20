@@ -12,8 +12,8 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import config
 from ..llm import LLM
+from ..providers import llm_factory, model_name
 from ..roster import default_agents
 from .demo import DemoLLM
 from .runs import BudgetExceededError, DailyBudget, RunManager, TooManyRunsError
@@ -37,14 +37,7 @@ def create_app(
     if demo:
         make_llm: Callable[[], LLM] = lambda: DemoLLM(speed=demo_speed)  # noqa: E731
     else:
-        from anthropic import AsyncAnthropic
-
-        client_holder: dict[str, AsyncAnthropic] = {}
-
-        def make_llm() -> LLM:
-            if "client" not in client_holder:  # created on first run, so startup needs no credentials
-                client_holder["client"] = AsyncAnthropic()
-            return LLM(client=client_holder["client"])
+        make_llm = llm_factory()
 
     manager = RunManager(make_llm, max_active=max_active, budget=DailyBudget(daily_budget_usd))
 
@@ -64,7 +57,7 @@ def create_app(
     async def get_config() -> dict:
         return {
             "demo": demo,
-            "model": "simulated" if demo else config.MODEL,
+            "model": "simulated" if demo else model_name(),
             "access_code_required": bool(access_code),
             "agents": [
                 {

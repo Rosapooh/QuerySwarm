@@ -15,6 +15,7 @@ import sys
 
 import uvicorn
 
+from ..providers import model_name
 from .app import create_app
 
 
@@ -36,7 +37,7 @@ def main() -> None:
             "otherwise anyone can start runs billed to your Claude account."
         )
 
-    mode = "DEMO (simulated)" if args.demo else "LIVE (Claude API)"
+    mode = "DEMO (simulated)" if args.demo else f"LIVE ({model_name()})"
     extras = []
     if access_code:
         extras.append("access code required")

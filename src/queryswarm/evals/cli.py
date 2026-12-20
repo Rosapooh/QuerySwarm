@@ -15,13 +15,20 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from anthropic import AsyncAnthropic
-
-from ..llm import LLM
+from .. import config
+from ..llm import QuotaExhaustedError
+from ..providers import llm_factory, model_name
 from .dataset import DEFAULT_BENCHMARK, load_benchmark
 from .harness import RunRecord, run_eval
 from .report import render_markdown
 from .systems import SYSTEMS
+
+
+def _load(path: Path) -> list[RunRecord]:
+    if not path.exists():
+        sys.exit(f"Nothing to resume: {path} does not exist")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [RunRecord(**json.loads(line)) for line in lines if line.strip()]
 
 
 def main() -> None:
@@ -34,6 +41,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, help="Run only the first N queries")
     parser.add_argument("--concurrency", type=int, default=2, help="Runs in flight at once")
     parser.add_argument("--out-dir", type=Path, default=Path("evals/results"))
+    parser.add_argument("--resume", type=Path, help="Continue an unfinished results folder")
     parser.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
     args = parser.parse_args()
 
@@ -50,36 +58,55 @@ def main() -> None:
         sys.exit(f"Nothing to run (unknown systems: {unknown}, queries: {len(items)})")
     systems = [SYSTEMS[n]() for n in names]
 
-    runs = len(items) * len(systems)
+    out = args.resume or args.out_dir / datetime.now().strftime("%Y%m%d-%H%M%S")
+    results_file = out / "results.jsonl"
+    records = _load(results_file) if args.resume else []
+    other_models = {r.model for r in records} - {model_name()}
+    if other_models:
+        sys.exit(f"Those results used {', '.join(sorted(other_models))}, not {model_name()}; don't mix them.")
+    done = {(r.id, r.system) for r in records}
+
+    runs = sum((i.id, s.name) not in done for i in items for s in systems)
+    price = (
+        "This uses your Gemini quota."
+        if config.PROVIDER == "gemini"
+        else "This calls the Claude API and costs real money."
+    )
     print(
-        f"{len(items)} queries x {len(systems)} systems = {runs} runs, each judged once. "
-        "This calls the Claude API and costs real money.",
+        f"{len(items)} queries x {len(systems)} systems on {model_name()}: {runs} runs to do, "
+        f"each judged once. {price}",
         file=sys.stderr,
     )
     if not args.yes and input("Continue? [y/N] ").strip().lower() != "y":
         sys.exit("Aborted.")
 
-    client = AsyncAnthropic()
+    out.mkdir(parents=True, exist_ok=True)
 
     def progress(r: RunRecord) -> None:
+        r.model = model_name()
+        records.append(r)
+        with results_file.open("a", encoding="utf-8") as f:  # saved at once, so a crash loses nothing
+            f.write(json.dumps(r.to_dict()) + "\n")
         status = f"ERROR {r.error}" if r.error else f"overall {r.overall}/10, coverage {r.coverage:.0%}"
         print(f"  {r.id} [{r.system}] {status} ({r.seconds:.0f}s, ${r.cost_usd:.3f})", file=sys.stderr)
 
-    records = asyncio.run(
-        run_eval(
-            items,
-            systems,
-            make_llm=lambda: LLM(client=client),
-            concurrency=args.concurrency,
-            on_progress=progress,
+    try:
+        asyncio.run(
+            run_eval(
+                items,
+                systems,
+                make_llm=llm_factory(),
+                concurrency=args.concurrency,
+                on_progress=progress,
+                skip=done,
+            )
         )
-    )
+    except QuotaExhaustedError:
+        sys.exit(
+            f"Daily quota used up; {len(records)} results are saved. "
+            f"After it resets, run the same command again with: --resume {out}"
+        )
 
-    out = args.out_dir / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out.mkdir(parents=True, exist_ok=True)
-    with (out / "results.jsonl").open("w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r.to_dict()) + "\n")
     report = render_markdown(records)
     (out / "summary.md").write_text(report, encoding="utf-8")
     print(report)

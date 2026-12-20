@@ -74,6 +74,20 @@ Authenticate with the Claude API (needs a Claude Console account, which is separ
 ant auth login        # browser sign-in, or set ANTHROPIC_API_KEY instead
 ```
 
+### Using Google Gemini instead (has a free tier)
+
+Set `GEMINI_API_KEY` (from Google AI Studio) and choose the provider. In PowerShell:
+
+```powershell
+$env:QUERYSWARM_PROVIDER = "gemini"
+$env:QUERYSWARM_GEMINI_RPM = "10"     # your requests-per-minute limit, from AI Studio
+```
+
+Every command then runs on `gemini-3.5-flash-lite`, and evaluations are graded by
+`gemini-decision-2`. Requests are spaced to stay under the per-minute limit, and temporary errors are
+retried. There is no web search on Gemini, so the researcher answers from the model's own knowledge
+and is told not to invent sources. Costs show as $0 because free-tier prices are assumed.
+
 ## Usage
 
 CLI:
@@ -164,7 +178,8 @@ queryswarm-eval                    # full benchmark: 20 queries x 2 systems
 ```
 
 Each run writes `evals/results/<timestamp>/results.jsonl` (every answer and verdict) and
-`summary.md` (the tables). It asks for confirmation first because it calls the paid API.
+`summary.md` (the tables). It asks for confirmation first because it uses your API quota or money.
+Results are saved after every run; if a daily quota stops it, continue with `--resume <folder>`.
 
 <!-- Paste the Overall table from your latest summary.md here. -->
 
@@ -186,7 +201,11 @@ GitHub Actions (`.github/workflows/ci.yml`) runs lint plus the test suite on Pyt
 
 | Environment variable | Default |
 |---|---|
+| `QUERYSWARM_PROVIDER` | `claude` (or `gemini`) |
 | `QUERYSWARM_MODEL` | `claude-opus-5-5` |
+| `QUERYSWARM_GEMINI_MODEL` | `gemini-3.5-flash-lite` |
+| `QUERYSWARM_GEMINI_JUDGE_MODEL` | `gemini-decision-2` |
+| `QUERYSWARM_GEMINI_RPM` | `10` |
 | `QUERYSWARM_MAX_PARALLEL` | `4` |
 | `QUERYSWARM_MAX_AGENT_TURNS` | `10` |
 | `QUERYSWARM_MAX_TASKS` | `8` |

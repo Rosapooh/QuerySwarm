@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .. import config
+from ..gemini import GeminiLLM
 from ..llm import LLM
 from .dataset import EvalItem
 
@@ -67,3 +69,69 @@ class Judge:
             agent=self.name, system=SYSTEM, prompt=prompt, schema=Verdict, effort="high"
         )
         return verdict.clamped()
+
+
+# Five levels per question, worst to best.
+RUBRIC: dict[str, tuple[str, list[str]]] = {
+    "correctness": (
+        "How factually and numerically correct is the answer?",
+        ["Mostly wrong", "Several errors", "One significant error", "Minor slips only", "No errors"],
+    ),
+    "completeness": (
+        "How completely does the answer address every part of the query?",
+        ["Barely", "Misses major parts", "Misses one part", "Misses minor details", "Covers everything"],
+    ),
+    "clarity": (
+        "How clear, organised and concise is the answer?",
+        ["Unusable", "Hard to follow", "Acceptable", "Clear", "Very clear and easy to act on"],
+    ),
+    "overall": (
+        "Overall, how good is this answer, ignoring its length and confident tone?",
+        ["Very poor", "Poor", "Adequate", "Good", "Excellent"],
+    ),
+}
+
+
+class DecisionJudge:
+    """Grades with a Gemini Decision model, which returns probabilities and scores instead of text.
+
+    Blind like Judge, and a different model from the one that wrote the answer.
+    """
+
+    name = "judge"
+
+    async def grade(self, item: EvalItem, answer: str, llm: GeminiLLM) -> Verdict:
+        questions: dict[str, dict] = {
+            f"point_{i}": {
+                "type": "noul",
+                "instructions": "Does the answer correctly cover this key point? A wrong number or fact "
+                f"means no; numbers within 1% (or the stated tolerance) count as correct. Key point: {point}",
+            }
+            for i, point in enumerate(item.key_points)
+        }
+        for name, (question, levels) in RUBRIC.items():
+            questions[name] = {"type": "score", "instructions": question, "criteria": levels}
+
+        text = f"Query:\n{item.query}\n\nAnswer to grade:\n{answer}"
+        answers = await llm.decide(agent=self.name, text=text, questions=questions)
+
+        def scaled(name: str, top: int) -> int:
+            """Map the expected level (0 to 4) onto 1..top."""
+            return round(1 + answers[name]["score"] / 4 * (top - 1))
+
+        points = []
+        for i, point in enumerate(item.key_points):
+            p = answers[f"point_{i}"]["noul"]
+            points.append(KeyPointCheck(point=point, covered=p >= 0.5, note=f"P(covered)={p:.2f}"))
+        return Verdict(
+            key_points=points,
+            correctness=scaled("correctness", 5),
+            completeness=scaled("completeness", 5),
+            clarity=scaled("clarity", 5),
+            overall=scaled("overall", 10),
+            rationale=f"Scored by {config.GEMINI_JUDGE_MODEL}, which gives no written explanation.",
+        ).clamped()
+
+
+def default_judge() -> Judge | DecisionJudge:
+    return DecisionJudge() if config.PROVIDER == "gemini" else Judge()

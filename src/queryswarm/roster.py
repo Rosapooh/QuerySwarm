@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from . import config
 from .agent import AgentSpec
 from .tools import calculator, current_datetime, web_search
 
 
-def default_agents() -> list[AgentSpec]:
-    return [
-        AgentSpec(
+def _researcher() -> AgentSpec:
+    if config.WEB_SEARCH:
+        return AgentSpec(
             name="researcher",
             role="Finds up-to-date facts on the web and reports them with source URLs.",
             system=(
@@ -19,7 +20,24 @@ def default_agents() -> list[AgentSpec]:
             tools=[current_datetime],
             server_tools=[web_search(max_uses=5)],
             effort="medium",
+        )
+    # A model told to "cite the URL" without a search tool invents URLs, so the prompt changes too.
+    return AgentSpec(
+        name="researcher",
+        role="Recalls established facts from its own knowledge (no web access) and flags uncertainty.",
+        system=(
+            "You are a research specialist without web access. Answer from your own knowledge. "
+            "Never invent sources or URLs. Say clearly which facts may be outdated or uncertain. "
+            "Report findings as concise bullet points, then a one-paragraph summary."
         ),
+        tools=[current_datetime],
+        effort="medium",
+    )
+
+
+def default_agents() -> list[AgentSpec]:
+    return [
+        _researcher(),
         AgentSpec(
             name="analyst",
             role="Does quantitative analysis, comparisons and calculations; never guesses numbers.",

@@ -18,7 +18,8 @@ from typing import Any
 import anthropic
 
 from ..engine import SwarmEngine
-from ..llm import LLM
+from ..gemini import GeminiError
+from ..llm import LLM, QuotaExhaustedError
 
 
 class TooManyRunsError(RuntimeError):
@@ -95,6 +96,8 @@ def _friendly_error(exc: BaseException) -> str:
         return "Could not reach the Claude API."
     if isinstance(exc, anthropic.APIStatusError):
         return f"Claude API error {exc.status_code}: {exc.message}"
+    if isinstance(exc, (GeminiError, QuotaExhaustedError)):
+        return str(exc)
     return f"{type(exc).__name__}: {exc}"
 
 

@@ -33,13 +33,17 @@ def _generalist() -> AgentSpec:
     agents = default_agents()
     tools = {t.name: t for a in agents for t in a.tools}
     server_tools = {t["name"]: t for a in agents for t in a.server_tools}
+    facts = (
+        "Use web search for facts that need sources (cite URLs)."
+        if server_tools
+        else "You have no web access: never invent sources or URLs, and flag uncertain facts."
+    )
     return AgentSpec(
         name="generalist",
         role="Does everything alone.",
         system=(
             "You are an expert assistant. Answer the user's query completely and accurately "
-            "in well-structured Markdown. Use web search for facts that need sources (cite URLs) "
-            "and the calculator for every computation."
+            f"in well-structured Markdown. {facts} Use the calculator for every computation."
         ),
         tools=list(tools.values()),
         server_tools=list(server_tools.values()),

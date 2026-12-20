@@ -24,6 +24,18 @@ class AgentRefusedError(RuntimeError):
     """Raised when the model (and its fallback) declined the request."""
 
 
+class QuotaExhaustedError(RuntimeError):
+    """Raised when the provider's daily quota is used up, so retrying now is pointless."""
+
+
+CLAUDE_PRICES = (
+    config.PRICE_INPUT_PER_MTOK,
+    config.PRICE_OUTPUT_PER_MTOK,
+    config.PRICE_CACHE_READ_PER_MTOK,
+    config.PRICE_CACHE_WRITE_PER_MTOK,
+)
+
+
 @dataclass
 class UsageTracker:
     input_tokens: int = 0
@@ -32,6 +44,7 @@ class UsageTracker:
     cache_write_tokens: int = 0
     calls: int = 0
     by_agent: dict[str, int] = field(default_factory=dict)
+    prices: tuple[float, float, float, float] = CLAUDE_PRICES  # input, output, cache read, cache write
 
     def add(self, agent: str, usage: Any) -> None:
         if usage is None:
@@ -46,15 +59,13 @@ class UsageTracker:
     @property
     def estimated_cost_usd(self) -> float:
         """Token cost only; web search requests are billed separately."""
-        return (
-            self.input_tokens * config.PRICE_INPUT_PER_MTOK
-            + self.output_tokens * config.PRICE_OUTPUT_PER_MTOK
-            + self.cache_read_tokens * config.PRICE_CACHE_READ_PER_MTOK
-            + self.cache_write_tokens * config.PRICE_CACHE_WRITE_PER_MTOK
-        ) / 1_000_000
+        tokens = (self.input_tokens, self.output_tokens, self.cache_read_tokens, self.cache_write_tokens)
+        return sum(n * price for n, price in zip(tokens, self.prices, strict=True)) / 1_000_000
 
 
 class LLM:
+    quota_exhausted = False
+
     def __init__(self, client: AsyncAnthropic | None = None, model: str = config.MODEL):
         self.client = client or AsyncAnthropic()
         self.model = model
